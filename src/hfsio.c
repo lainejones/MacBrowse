@@ -18,11 +18,11 @@ void *xrealloc(void *p, unsigned long n) { return p ? realloc(p, n) : malloc(n);
 #include <proto/exec.h>
 #include <proto/dos.h>
 
-struct IOF { BPTR fh; long pos; };
+struct IOF { BPTR fh; long pos; int raw; uint32_t hdr; };
 
 static char errbuf[80];
 
-IOF *io_open(const char *name, int mode)
+static IOF *os_open(const char *name, int mode)
 {
     IOF *f = malloc(sizeof(IOF));
     if (!f) return NULL;
@@ -58,7 +58,7 @@ static int seekto(IOF *f, uint32_t off)
     return 0;
 }
 
-int io_pread(IOF *f, uint32_t off, void *buf, uint32_t len)
+static int os_pread(IOF *f, uint32_t off, void *buf, uint32_t len)
 {
     LONG r;
     if (seekto(f, off)) return -1;
@@ -68,7 +68,7 @@ int io_pread(IOF *f, uint32_t off, void *buf, uint32_t len)
     return (uint32_t)r == len ? 0 : -1;
 }
 
-int io_pwrite(IOF *f, uint32_t off, const void *buf, uint32_t len)
+static int os_pwrite(IOF *f, uint32_t off, const void *buf, uint32_t len)
 {
     LONG r;
     if (seekto(f, off)) return -1;
@@ -85,7 +85,7 @@ int io_write(IOF *f, const void *buf, uint32_t len)
     return (uint32_t)r == len ? 0 : -1;
 }
 
-long io_size(IOF *f)
+static long os_size(IOF *f)
 {
     long cur = Seek(f->fh, 0, OFFSET_END), sz;
     if (cur < 0) return -1;
@@ -206,9 +206,9 @@ void io_setcomment(const char *name, const char *c) { SetComment((STRPTR)name, (
 #include <fcntl.h>
 #include <unistd.h>
 
-struct IOF { int fd; };
+struct IOF { int fd; int raw; uint32_t hdr; };
 
-IOF *io_open(const char *name, int mode)
+static IOF *os_open(const char *name, int mode)
 {
     IOF *f = malloc(sizeof(IOF));
     int fl = mode == IO_UPDATE ? O_RDWR : mode == IO_READX ? O_RDONLY : mode == IO_CREATE ? (O_WRONLY | O_CREAT | O_TRUNC) : O_RDONLY;
@@ -218,13 +218,13 @@ IOF *io_open(const char *name, int mode)
     return f;
 }
 void io_close(IOF *f) { if (f) { close(f->fd); free(f); } }
-int io_pread(IOF *f, uint32_t off, void *buf, uint32_t len)
+static int os_pread(IOF *f, uint32_t off, void *buf, uint32_t len)
 { return pread(f->fd, buf, len, off) == (ssize_t)len ? 0 : -1; }
-int io_pwrite(IOF *f, uint32_t off, const void *buf, uint32_t len)
+static int os_pwrite(IOF *f, uint32_t off, const void *buf, uint32_t len)
 { return pwrite(f->fd, buf, len, off) == (ssize_t)len ? 0 : -1; }
 int io_write(IOF *f, const void *buf, uint32_t len)
 { return write(f->fd, buf, len) == (ssize_t)len ? 0 : -1; }
-long io_size(IOF *f) { struct stat st; return fstat(f->fd, &st) ? -1 : (long)st.st_size; }
+static long os_size(IOF *f) { struct stat st; return fstat(f->fd, &st) ? -1 : (long)st.st_size; }
 int io_exists(const char *n) { struct stat st; return stat(n, &st) == 0; }
 int io_isdir(const char *n) { struct stat st; return stat(n, &st) == 0 && S_ISDIR(st.st_mode); }
 int io_mkdir(const char *n) { if (io_isdir(n)) return 0; return mkdir(n, 0755); }
@@ -260,3 +260,93 @@ void io_setfiletime(const char *n, uint32_t mt)
 }
 void io_setcomment(const char *n, const char *c) { (void)n; (void)c; }
 #endif
+
+/* ------------------------------------------------------------------ raw CD images
+ * A CD image with 2352-byte raw sectors (.bin, MODE1/2352 or MODE2/2352) is read as the 2048-byte
+ * sectors the filesystem sees: each sector starts with the sync pattern 00 FF*10 00, then the header
+ * (16 bytes, MODE2 form 1 another 8 of subheader), then the user data. A .cue given as the image opens
+ * the first FILE it names (next to the .cue). Raw images are read-only. */
+static const unsigned char cd_sync[12] = { 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0 };
+
+static int ends_ci(const char *s, const char *suf)
+{
+    size_t a = strlen(s), b = strlen(suf), i;
+    if (a < b) return 0;
+    for (i = 0; i < b; i++) {
+        char x = s[a - b + i], y = suf[i];
+        if (x >= 'A' && x <= 'Z') x += 32;
+        if (x != y) return 0;
+    }
+    return 1;
+}
+/* the image file a .cue names: written to out (at most n bytes); 0 if found */
+static int cue_file(const char *cue, char *out, size_t n)
+{
+    IOF *f = os_open(cue, IO_READ);
+    static char buf[2048];
+    char *p, *q;
+    long sz;
+    size_t dl;
+    const char *slash;
+    if (!f) return -1;
+    sz = os_size(f);
+    if (sz <= 0) { io_close(f); return -1; }
+    if (sz > (long)sizeof buf - 1) sz = sizeof buf - 1;
+    if (os_pread(f, 0, buf, (uint32_t)sz)) { io_close(f); return -1; }
+    io_close(f);
+    buf[sz] = 0;
+    for (p = buf; *p; p++) {
+        if ((p == buf || p[-1] == '\n' || p[-1] == ' ' || p[-1] == '\t') && !strncmp(p, "FILE", 4)) break;
+    }
+    if (!*p || !(p = strchr(p, '"')) || !(q = strchr(p + 1, '"'))) return -1;
+    *q = 0; p++;
+    slash = strrchr(cue, '/');
+    if (!slash) slash = strrchr(cue, ':');
+    dl = slash ? (size_t)(slash - cue + 1) : 0;
+    if (dl + strlen(p) + 1 > n) return -1;
+    memcpy(out, cue, dl); strcpy(out + dl, p);
+    return 0;
+}
+
+IOF *io_open(const char *name, int mode)
+{
+    static char bin[512];           /* (static: MacBrowse runs in a 4 KB stack, and folder copies recurse) */
+    unsigned char s[16];
+    IOF *f;
+    if (ends_ci(name, ".cue")) {
+        if (mode != IO_READ && mode != IO_READX) return NULL;
+        if (cue_file(name, bin, sizeof bin)) return NULL;
+        name = bin;
+    }
+    f = os_open(name, mode);
+    if (!f) return NULL;
+    f->raw = 0; f->hdr = 0;
+    if (mode != IO_CREATE && !os_pread(f, 0, s, 16) && !memcmp(s, cd_sync, 12)) {
+        if (mode == IO_UPDATE) { io_close(f); return NULL; }        /* read-only */
+        f->raw = 1;
+        f->hdr = s[15] == 2 ? 24 : 16;
+    }
+    return f;
+}
+int io_pread(IOF *f, uint32_t off, void *buf, uint32_t len)
+{
+    unsigned char *b = buf;
+    if (!f->raw) return os_pread(f, off, buf, len);
+    while (len) {
+        uint32_t sec = off / 2048, in = off % 2048, n = 2048 - in;
+        if (n > len) n = len;
+        if (os_pread(f, sec * 2352 + f->hdr + in, b, n)) return -1;
+        off += n; b += n; len -= n;
+    }
+    return 0;
+}
+int io_pwrite(IOF *f, uint32_t off, const void *buf, uint32_t len)
+{
+    if (f->raw) return -1;
+    return os_pwrite(f, off, buf, len);
+}
+long io_size(IOF *f)
+{
+    long sz = os_size(f);
+    return f->raw && sz > 0 ? sz / 2352 * 2048 : sz;
+}

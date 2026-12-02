@@ -819,7 +819,14 @@ static int put_file(HVol *v, const char *src, uint32_t parid, const char *asname
                     if (am.have_finfo) { memcpy(m.finfo, am.finfo, 16); memcpy(m.fxinfo, am.fxinfo, 16); }
                     if (am.crdat) m.crdat = am.crdat;
                     if (am.mddat) m.mddat = am.mddat;
-                    if (am.name[0]) memcpy(m.name, am.name, 32);
+                    if (am.name[0]) {
+                        /* The name in the sidecar counts only while it still is this file's
+                           name: a copy or a renamed file ("name (Mac)") must not land on the
+                           Mac under the old name and replace the file that has it. */
+                        char an[64];
+                        amiga_name(an, am.name, 0);
+                        if (!lat_strcasecmp(an, b)) memcpy(m.name, am.name, 32);
+                    }
                     m.roff = am.roff; m.rlen = am.rlen;
                     kind = 4;
                 } else { io_close(side); side = NULL; }

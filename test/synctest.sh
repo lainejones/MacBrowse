@@ -174,5 +174,38 @@ O=$("$MB" "$T/s.hfv" SYNCOUT "$O2" 2>&1); [ $? = 10 ] && ok "SYNCOUT into anothe
 [ "$(ls "$O2" | wc -l)" = 1 ] && ok "nothing from the old image lands in the new drawer" || { bad "nothing from the old image lands in the new drawer"; ls "$O2"; }
 [ "$("$MB" "$T/s.hfv" LS | wc -l)" = 1 ] && ok "the image now holds the new drawer only" || { bad "the image now holds the new drawer only"; "$MB" "$T/s.hfv" LS | head -4; }
 [ "$(ls "$S" | wc -l)" = 27 ] && ok "the old drawer is untouched" || bad "the old drawer is untouched"
+
+echo "== 15 names that begin with a space do not upset the list"
+P=$T/Spaces; mkdir -p "$P/aaa" "$P/zzz/deep"
+echo one > "$P/aaa/ "; echo two > "$P/aaa/ lead"; echo three > "$P/aaa/plain"
+for i in 1 2 3 4 5; do echo "z$i" > "$P/zzz/f$i"; echo "d$i" > "$P/zzz/deep/g$i"; done
+echo top > "$P/top.txt"
+"$MB" "$T/p.hfv" SYNCIN "$P" QUIET || bad "syncin rc (spaces)"
+N1=$(find "$P" -type f | wc -l)
+O=$("$MB" "$T/p.hfv" SYNCOUT "$P" 2>&1)
+[ "$(find "$P" -type f | wc -l)" = "$N1" ] && ok "SYNCOUT with nothing changed adds no files" || { bad "SYNCOUT with nothing changed adds no files"; find "$P" -name '*(Mac)*' | head -5; }
+echo "$O" | grep -q "0 to the Mac, 0 from the Mac, 0 deleted" && ok "and reports nothing to do" || { bad "and reports nothing to do"; echo "$O" | tail -3; }
+O=$("$MB" "$T/p.hfv" SYNCIN "$P" 2>&1)
+echo "$O" | grep -q "0 to the Mac, 0 from the Mac, 0 deleted" && ok "idle SYNCIN afterwards" || { bad "idle SYNCIN afterwards"; echo "$O" | tail -3; }
+echo "mac side" > "$T/m.txt"; "$MB" "$T/p.hfv" PUT "$T/m.txt" TO "zzz:deep" QUIET
+"$MB" "$T/p.hfv" SYNCOUT "$P" QUIET
+[ -f "$P/zzz/deep/m.txt" ] && [ "$(find "$P" -type f | wc -l)" = "$((N1 + 1))" ] && ok "a Mac file in a later folder comes back alone" || { bad "a Mac file in a later folder comes back alone"; find "$P" -type f | head -20; }
+
+echo "== 16 a conflict copy with a sidecar stays a file of its own"
+Q=$T/Conf; mkdir -p "$Q"; echo "first" > "$Q/pic.dat"; echo "other" > "$Q/keep.txt"
+"$MB" "$T/q.hfv" SYNCIN "$Q" QUIET
+sleep 1
+echo "amiga version" > "$Q/pic.dat"
+echo "mac version, typed" > "$T/pic.dat"
+"$MB" "$T/q.hfv" PUT "$T/pic.dat" REPLACE TYPE ABCD CREATOR WXYZ QUIET
+"$MB" "$T/q.hfv" SYNCOUT "$Q" QUIET
+[ -f "$Q/pic.dat (Mac)" ] && [ -f "$Q/._pic.dat (Mac)" ] && ok "conflict copy with its sidecar" || { bad "conflict copy with its sidecar"; ls -a "$Q"; }
+"$MB" "$T/q.hfv" SYNCIN "$Q" QUIET
+L=$("$MB" "$T/q.hfv" LS)
+echo "$L" | grep -q "pic.dat (Mac)" && ok "the copy is on the Mac under its own name" || { bad "the copy is on the Mac under its own name"; echo "$L"; }
+"$MB" "$T/q.hfv" GET "pic.dat" TO "$T/q1" QUIET; grep -q "amiga version" "$T/q1" && ok "the Amiga's version is still the one named pic.dat" || bad "the Amiga's version is still the one named pic.dat"
+O=$("$MB" "$T/q.hfv" SYNCOUT "$Q" 2>&1)
+[ -f "$Q/pic.dat" ] && [ -f "$Q/pic.dat (Mac)" ] && grep -q "amiga version" "$Q/pic.dat" && grep -q "mac version" "$Q/pic.dat (Mac)" && ok "both versions survive the next sync" || { bad "both versions survive the next sync"; ls -a "$Q"; echo "$O" | tail -3; }
+echo "$O" | grep -q "0 deleted" && ok "nothing deleted" || { bad "nothing deleted"; echo "$O" | tail -3; }
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME TESTS FAILED"
 exit $fail

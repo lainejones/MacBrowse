@@ -156,11 +156,18 @@ static void load_list(const char *image)
         unsigned long as, am, mm, md, mr;
         uint8_t pn[32];
         int i, used = 0;
-        if (sscanf(line, "%c %ld %lu %lu %lu %lu %lu %79s %n", &type, &parent, &as, &am, &mm, &md, &mr, hex, &used) < 8) continue;
-        an = line + used;
-        an[strcspn(an, "\r\n")] = 0;
-        if (!*an || (type != 'F' && type != 'D') || parent >= nitems) continue;
+        /* The items are numbered by their place in the file (the parent numbers refer to it), so
+           a line that cannot be used still takes its place, as an item that is gone.  The name
+           starts one space after the hex field: it may itself begin with spaces. */
         memset(pn, 0, sizeof(pn));
+        if (line[0] != 'F' && line[0] != 'D') continue;
+        if (sscanf(line, "%c %ld %lu %lu %lu %lu %lu %79s%n", &type, &parent, &as, &am, &mm, &md, &mr, hex, &used) < 8) {
+            i = add_item('F', -1, "?", pn); items[i].gone = 1; continue;
+        }
+        an = line + used;
+        if (*an == ' ') an++;
+        an[strcspn(an, "\r\n")] = 0;
+        if (!*an || parent >= nitems) { i = add_item('F', -1, "?", pn); items[i].gone = 1; continue; }
         for (i = 0; i < 32 && hex[2 * i] && hex[2 * i + 1]; i++) {
             unsigned x;
             sscanf(hex + 2 * i, "%2x", &x);
@@ -298,16 +305,23 @@ static void out_dir(HVol *v, uint32_t dirid, int parent, const char *adir)
         if (idx < 0) {                          /* new on the Mac */
             amiga_name(an, e->name, 0);
             join2(path, 600, adir, an);
+            int conf = 0;
             if (io_exists(path)) {              /* the drawer got one of that name meanwhile */
                 char an2[80];
                 snprintf(an2, sizeof(an2), "%.50s (Mac)", an);
                 strcpy(an, an2);
                 join2(path, 600, adir, an);
                 n_conf++;
+                conf = 1;
             }
             idx = add_item('F', parent, an, e->name);
             items[idx].seen = 1;
             if (!mac_to_amiga(v, e, path, idx)) say("from Mac", path); else items[idx].gone = 1;
+            /* "name (Mac)" is a new file of the drawer, not the Mac's "name": were it listed as
+               that, the next SYNCIN would put the drawer's "name" over the Mac's and the SYNCOUT
+               after it would take the two for one file.  Unlisted, SYNCIN puts it on the Mac
+               under its own name. */
+            if (conf) items[idx].gone = 1;
             continue;
         }
         items[idx].seen = 1;
@@ -323,7 +337,8 @@ static void out_dir(HVol *v, uint32_t dirid, int parent, const char *adir)
             j = add_item('F', parent, an2, e->name);
             items[j].seen = 1;
             items[idx].gone = 1;            /* the Amiga one is put on the Mac anew by SYNCIN */
-            if (!mac_to_amiga(v, e, path, j)) say("both changed", path); else items[j].gone = 1;
+            if (!mac_to_amiga(v, e, path, j)) say("both changed", path);
+            items[j].gone = 1;              /* a new file of the drawer (see above) */
             n_conf++;
             continue;
         }

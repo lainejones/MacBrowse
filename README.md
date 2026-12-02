@@ -14,6 +14,8 @@ It is a dual-mode tool. It works as a CLI command, and when started from its ico
   512- or 2048-byte blocks. The first `Apple_HFS` partition is used, or pick another
   with `PART n` (see `PARTS`).
 * DiskCopy 4.2 images (84-byte header).
+* CD images with raw 2352-byte sectors (MODE1/2352 or MODE2/2352 `.bin`), read-only. Give
+  the `.bin` or its `.cue` as the image.
 
 It walks the catalog B-tree and the extents-overflow B-tree, so fragmented files and
 fragmented catalogs come out complete. HFS+ volumes, including HFS+ inside an HFS
@@ -89,8 +91,10 @@ MacBrowse Work:Shared.hfv SYNCOUT Work:Shared              ; afterwards
   nothing.
 * What both sides looked like after the last sync is kept in `<image>.sync`. A file that
   changed on one side is copied to the other. One that changed on both sides is kept
-  twice: the Mac's version appears in the drawer as `name (Mac)`. A file deleted on one
-  side is deleted on the other, unless it was changed there in the meantime.
+  twice: the Mac's version appears in the drawer as `name (Mac)`. That copy is from then
+  on a file of the drawer like any other: the next `SYNCIN` puts it on the Mac under
+  that name, beside the drawer's version. A file deleted on one side is deleted on the
+  other, unless it was changed there in the meantime.
 * Files go to the Mac as they are (no MacBinary or BinHex decoding); the type and creator
   come from the extension. A Mac file with a resource fork, or with a type the extension
   does not give, comes back with an AppleDouble sidecar `._name`, which `SYNCIN` uses to
@@ -106,7 +110,13 @@ MacBrowse Work:Shared.hfv SYNCOUT Work:Shared              ; afterwards
 * An image remembers its drawer. `SYNCIN` with another drawer makes the image anew
   without bringing anything over; `SYNCOUT` into another drawer is refused.
 * The sync is not live: it runs while the Mac is not using the image. An image and its
-  drawer hold up to 2 GB.
+  drawer hold up to 2 GB, and about 4,000 files and drawers together: the catalog of
+  an image that MacBrowse makes has a fixed size, and `SYNCIN` ends with an error when
+  it is full.
+* Versions before 1.3 had two faults here. A name that begins with a space upset the
+  list, and the files listed after it came back as unchanged `name (Mac)` copies. And a
+  `name (Mac)` copy was taken for the Mac's file of the original name at the next sync,
+  which could overwrite the copy and delete the original.
 
 The return codes are 0 on success, 5 for a break (Ctrl-C), 10 if some items failed and
 20 if the image could not be opened.
