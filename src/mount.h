@@ -12,4 +12,7 @@ typedef struct {
 int hfv_mount(const MountOpts *m);
 int hfv_unmount(const char *device, int quiet);
 
+extern int hfv_silent;      /* set: messages only into hfv_msg (the window) */
+extern char hfv_msg[256];   /* the last message */
+
 #endif

@@ -122,7 +122,7 @@ static void usage(void)
          "  SYNCIN <drawer> [FREE mb] [NAME name]\n"
          "                           make the image match an AmigaDOS drawer (creates it)\n"
          "  SYNCOUT <drawer>         bring what changed on the Mac back to the drawer\n"
-         "  MOUNT <device:> [RO] [NODOUBLE]   mount as a volume with L:MacHFS-Handler\n"
+         "  MOUNT <device:> [RO] [NODOUBLE]   mount as a volume with MacHFS-Handler\n"
          "  UNMOUNT <device:>        unmount it again (the image argument is ignored)\n"
          "Options: PART n  RAW (Mac Roman names)  FORCE  QUIET  VERBOSE   -- ends options\n"
          "Mac paths use ':' (\"Folder:Sub:File\"); the volume name may be given first.\n"

@@ -8,6 +8,21 @@ directly as ordinary AmigaDOS files, and a drive through its device.
 It is a dual-mode tool. It works as a CLI command, and when started from its icon (or as
 `MacBrowse <image>`) it opens a GadTools browser window.
 
+## Installing
+
+Unpack the archive anywhere (for example to `Work:`) and double-click **MacBrowse** in its
+drawer. That is all the window and the CLI need. Mounting needs MacHFS-Handler: it is found in
+`L:`, or else in the drawer MacBrowse or MacMount was started from, so the unpacked drawer
+works as it is. To use the tools from any Shell, copy them into your path:
+
+```
+Copy MacBrowse MacMount C:
+Copy MacHFS-Handler L:
+```
+
+MacBrowse needs AmigaOS 2.04 or newer (the window: 3.0 or newer for the busy pointer) and a
+68000 or better.
+
 ## What it reads
 
 * Bare HFS volume images, such as ShapeShifter "file disks" (`.hfv`), with the Master
@@ -146,15 +161,33 @@ The return codes are 0 on success, 5 for a break (Ctrl-C), 10 if some items fail
 Double-click the icon, or shift-select an image icon and then double-click MacBrowse.
 You can also run `MacBrowse <image>` from the Shell, or set the `IMAGE=` tooltype.
 
-The window shows the current Mac folder, with folders listed first. Double-click a
-folder to open it. Backspace or **Parent** goes up. **Copy out...** copies the
-selected file or folder to a drawer in the format chosen in *Copy out as*. **Copy
-in...** takes several files or drawers. There are also **New folder...** and
-**Delete** buttons.
+* **Open...** picks an image file. **CD drive...** reads the Mac CD in a CD drive
+  (`CD0:` and the like; with several drives it asks which). Any other drive can be typed
+  into the *Image* field: `DH1:`, `scsi.device/2`.
+* The list shows the current Mac folder, folders first. Double-click a folder to open it;
+  Backspace or **Parent** goes up. Clicking a file shows its type, creator and fork sizes.
+* **Copy out...** copies the selected file or folder to a drawer, in the format chosen in
+  *Copy out as*. Shift-click marks several entries (a `*` in front); Copy out then copies
+  all of them. The default format, *AppleDouble*, keeps the resource fork and Finder info
+  in `._name` beside each file, so a Mac program copied out works and can be copied back
+  in unchanged. Choose *Data fork* for plain documents (text, pictures).
+* **Copy in...** takes several files or drawers. Files and drawers dropped on the window
+  from Workbench are copied into the current Mac folder too. **New folder...** and
+  **Delete** do what they say.
+* Copy in, New folder and Delete are greyed out for disks that can only be read: HFS+
+  volumes, Disk Copy 6 images, raw CD images and drives.
+* **Info...** shows the volume: name, format, size, free space, number of files.
+* **Mount** makes the open image or drive a volume (`HFV0:`, `HFV1:`, ...) with
+  MacHFS-Handler, so Workbench and every other program can use it (see below). An image
+  that can only be read, or that is not marked as cleanly unmounted, is mounted
+  read-only. The window lets go of an image file while it is mounted; click **Mount**
+  again to unmount it. A volume stays mounted when the window is closed: unmount it with
+  `MacMount HFV0: UNMOUNT`.
+* The window can be resized.
 
 ## Mounting an image as a volume (MacHFS-Handler)
 
-`L:MacHFS-Handler` makes a Mac disk image an ordinary AmigaDOS volume. AmiFM, Directory
+MacHFS-Handler makes a Mac disk image an ordinary AmigaDOS volume. AmiFM, Directory
 Opus, Workbench, the Shell and every other program can then browse it and copy files
 in and out.
 
@@ -195,8 +228,8 @@ Safety:
   ShapeShifter has it open. MacMount also refuses an image that another MacHFS device
   has mounted already, because some emulator host-folder drives do not enforce
   exclusive locks.
-* A read-write mount is refused unless the volume is marked as cleanly unmounted.
-  `RO` mounts it anyway, read-only.
+* A volume that is not marked as cleanly unmounted is mounted read-only (with a
+  message): ShapeShifter may still be using it, or it is a CD image made that way.
 * While files change, the volume is marked dirty. About 2 seconds after the last
   change, the handler writes the bitmap and both MDB copies and marks it clean again.
   It does the same for `ACTION_FLUSH`, Inhibit and unmount. If the Amiga crashes in
