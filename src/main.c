@@ -368,9 +368,22 @@ static int cmd_info(HVol *v)
 {
     char d[32];
     const uint8_t *m = v->mdb;
-    uint32_t freeb = be16(m + 34);
+    uint32_t freeb = hfs_free_blocks(v);
     print_pstr("Volume name:      ", v->name);
     printf("Volume offset:    %lu\n", (unsigned long)v->base);
+    if (v->plus) {      /* (hfsplus.c put the dates and counts in the MDB copy, HFS style) */
+        printf("Format:           HFS+%s (read-only)\n", m[1] == 'X' ? " (HFSX, case-sensitive)" : "");
+        date_str(d, be32(m + 2));  printf("Created:          %s\n", d);
+        date_str(d, be32(m + 6));  printf("Modified:         %s\n", d);
+        printf("Allocation block: %lu bytes, %lu blocks, %lu free (%lu KB free of %lu KB)\n",
+               (unsigned long)v->alsize, (unsigned long)v->nblocks, (unsigned long)freeb,
+               (unsigned long)(freeb * (v->alsize / 512) / 2), (unsigned long)(v->nblocks * (v->alsize / 512) / 2));
+        printf("Files / folders:  %lu / %lu\n", (unsigned long)be32(m + 84), (unsigned long)be32(m + 88));
+        printf("Catalog B-tree:   %lu bytes, %lu nodes, %lu free, depth %u, %lu records\n",
+               (unsigned long)v->cat.size, (unsigned long)v->cat.total, (unsigned long)v->cat.freen,
+               v->cat.depth, (unsigned long)v->cat.leafrecs);
+        return 0;
+    }
     date_str(d, be32(m + 2));  printf("Created:          %s\n", d);
     date_str(d, be32(m + 6));  printf("Modified:         %s\n", d);
     date_str(d, be32(m + 64)); printf("Backed up:        %s\n", d);

@@ -99,7 +99,7 @@ static uint32_t mdb_off_probe(IOF *f, uint32_t base)
 {
     static uint8_t b[2];
     if (io_pread(f, base + 1024, b, 2)) return 0;
-    return b[0] == 'B' && b[1] == 'D';
+    return (b[0] == 'B' && b[1] == 'D') || (b[0] == 'H' && (b[1] == '+' || b[1] == 'X'));   /* HFS, HFS+, HFSX */
 }
 
 /* Reads the Apple partition map. Returns entry count, or 0 if none. */
@@ -142,7 +142,7 @@ int hfs_list_parts(const char *path, HPart *parts, int max)
 
 /* ------------------------------------------------------------------ forks */
 
-static int ext_add(HExtList *x, uint16_t start, uint16_t count)
+static int ext_add(HExtList *x, uint32_t start, uint32_t count)
 {
     if (!count) return 0;
     if (x->n == x->cap) {
@@ -693,6 +693,7 @@ int hfs_fork_extents(HVol *v, uint32_t cnid, int fork, const HExt first[3], uint
 {
     uint32_t need = (len + v->alsize - 1) / v->alsize;
     int i, guard = 0;
+    if (v->plus) return hfsp_fork_extents(v, cnid, fork, first, len, out);
     memset(out, 0, sizeof(*out));
     for (i = 0; i < 3; i++)
         if (first[i].count && ext_add(out, first[i].start, first[i].count)) return fail(v, "out of memory");
@@ -763,6 +764,7 @@ int hfs_lookup(HVol *v, uint32_t parid, const uint8_t *pname, HEnt *e)
 {
     static uint8_t key[40], rec[HFS_NODESIZE];
     int l, r;
+    if (v->plus) return hfsp_lookup(v, parid, pname, e);
     catkey(key, parid, pname);
     r = bt_get(&v->cat, key, rec, &l);
     if (r) return r;
@@ -774,6 +776,7 @@ int hfs_get_id(HVol *v, uint32_t id, HEnt *e)
     static uint8_t key[40], rec[HFS_NODESIZE], nm[32];
     const uint8_t *d;
     int l, r;
+    if (v->plus) return hfsp_get_id(v, id, e);
     catkey(key, id, NULL);
     r = bt_get(&v->cat, key, rec, &l);
     if (r) return r;
@@ -826,6 +829,7 @@ int hfs_readdir(HVol *v, uint32_t dirid, hfs_dircb cb, void *ud)
     uint8_t key[40], *nd;
     HEnt *e;
     HTree *t = &v->cat;
+    if (v->plus) return hfsp_readdir(v, dirid, cb, ud);
     /* callbacks may recurse into hfs_readdir: keep per-call buffers off the stack */
     nd = malloc(HFS_NODESIZE + sizeof(HEnt));
     if (!nd) return fail(v, "out of memory");
@@ -852,6 +856,7 @@ int hfs_walk_all(HVol *v, hfs_dircb cb, void *ud)
     uint32_t n = v->cat.first;
     int i, r;
     uint32_t guard = 0;
+    if (v->plus) return hfsp_walk_all(v, cb, ud);
     while (n) {
         if (node_read(&v->cat, n, nd)) return -1;
         for (i = 0; i < nrecs(nd); i++) {
@@ -873,7 +878,7 @@ static int find_volume(HVol *v, int part)
     long sz = io_size(v->f);
     if (n > 0) {
         for (i = 0; i < n; i++) {
-            if (strcmp(parts[i].type, "Apple_HFS")) continue;
+            if (strcmp(parts[i].type, "Apple_HFS") && strcmp(parts[i].type, "Apple_HFSX")) continue;
             if (part >= 0 ? k++ == part : mdb_off_probe(v->f, parts[i].start * 512)) {
                 v->base = parts[i].start * 512;
                 v->secs = parts[i].size;
@@ -905,6 +910,17 @@ int hfs_open(HVol *v, const char *path, int rw, int part)
     }
     if (find_volume(v, part)) goto bad;
     if (io_pread(v->f, v->base + 1024, v->mdb, 512)) { fail(v, "cannot read MDB"); goto bad; }
+    /* HFS+ (read-only): a bare HFS+ volume, or one inside an HFS wrapper */
+    if (v->mdb[0] == 'B' && v->mdb[1] == 'D' && be16(v->mdb + 124) == 0x482B && !rw) {
+        v->base += (uint32_t)be16(v->mdb + 28) * 512 + (uint32_t)be16(v->mdb + 126) * be32(v->mdb + 20);
+        if (io_pread(v->f, v->base + 1024, v->mdb, 512)) { fail(v, "cannot read the HFS+ volume header"); goto bad; }
+    }
+    if (v->mdb[0] == 'H' && (v->mdb[1] == '+' || v->mdb[1] == 'X')) {
+        if (rw) { fail(v, "HFS+ volume: read-only here (writing is not supported)"); goto bad; }
+        if (hfsp_open(v, v->mdb)) goto bad;
+        v->secs = v->nblocks * (v->alsize / 512);
+        return 0;
+    }
     v->alsize = be32(v->mdb + 20);
     v->alst = be16(v->mdb + 28);
     v->nblocks = be16(v->mdb + 18);
@@ -939,6 +955,7 @@ int hfs_open(HVol *v, const char *path, int rw, int part)
 bad:
     if (v->f) io_close(v->f);
     v->f = NULL;
+    hfsp_close(v);
     hfs_extlist_free(&v->ext.ext);
     hfs_extlist_free(&v->cat.ext);
     free(v->bitmap); v->bitmap = NULL;
@@ -994,6 +1011,7 @@ int hfs_close(HVol *v)
     int r = hfs_flush(v);
     if (v->f) io_close(v->f);
     v->f = NULL;
+    hfsp_close(v);
     hfs_extlist_free(&v->ext.ext);
     hfs_extlist_free(&v->cat.ext);
     free(v->bitmap);
@@ -1025,7 +1043,7 @@ static void blocks_mark(HVol *v, const HExt *e, int n, int on)
     }
 }
 
-uint32_t hfs_free_blocks(HVol *v) { return be16(v->mdb + 34); }
+uint32_t hfs_free_blocks(HVol *v) { return v->plus ? v->pfree : be16(v->mdb + 34); }
 
 /* Allocate one run of free blocks (1..want).  Prefers the run starting at 'near' (so a
    fork grows contiguously), then the first run of at least 'want' blocks from the
@@ -1590,6 +1608,7 @@ int hfs_dir_next(HVol *v, uint32_t dirid, const uint8_t *after, HEnt *e)
     int pi[HFS_MAXDEPTH], ex, i, r, guard = 0;
     static uint8_t key[40], nd[HFS_NODESIZE];
     HTree *t = &v->cat;
+    if (v->plus) return hfsp_dir_next(v, dirid, after, e);
     catkey(key, dirid, after);
     r = bt_search(t, key, pn, pi, &ex, nd);
     if (r) return r < 0 ? -1 : 1;
@@ -1777,6 +1796,7 @@ int hfs_check(HVol *v, int verbose)
     uint32_t b, freeb = 0;
     uint8_t *bm = v->bitmap;
     uint32_t bytes = ((uint32_t)v->nblocks + 4095) / 4096 * 512;
+    if (v->plus) { printf("CHECK: HFS+ volumes are not checked (read-only here)\n"); return 0; }
     memset(&c, 0, sizeof(c));
     memset(&k, 0, sizeof(k));
     c.v = v; c.verbose = verbose;

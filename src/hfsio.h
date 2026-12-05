@@ -11,8 +11,12 @@ typedef struct IOF IOF;
 #define IO_CREATE 2     /* create/truncate for writing */
 #define IO_READX  3     /* read-only, but hold an exclusive lock */
 
+/* name: an image file, or a drive on the Amiga ("CD0:" or "scsi.device/2"), read-only */
 IOF  *io_open(const char *name, int mode);
 void  io_close(IOF *f);
+int   io_isdrive(IOF *f);              /* 1 if it reads a drive, not a file */
+int   io_isdrivename(const char *name); /* 1 if name is a drive ("CD0:", "scsi.device/2") */
+int   io_readonly(IOF *f);             /* 1 if it can only be read: a drive, a raw CD or a DiskCopy 6 image */
 /* Positioned read/write; return 0 on success, -1 on error/short transfer. */
 int   io_pread(IOF *f, uint32_t off, void *buf, uint32_t len);
 int   io_pwrite(IOF *f, uint32_t off, const void *buf, uint32_t len);

@@ -1,7 +1,9 @@
 # MacBrowse
 
-Browse Mac HFS disk images from AmigaOS and copy files in both directions, without
-running ShapeShifter. MacBrowse opens the image files directly as ordinary AmigaDOS files.
+Browse Mac disks from AmigaOS and copy files in both directions, without running
+ShapeShifter: HFS disk images (read and write), HFS+ volumes and compressed Disk Copy 6 images
+(read-only), and Mac CDs straight from the Amiga's CD drive. MacBrowse opens the image files
+directly as ordinary AmigaDOS files, and a drive through its device.
 
 It is a dual-mode tool. It works as a CLI command, and when started from its icon (or as
 `MacBrowse <image>`) it opens a GadTools browser window.
@@ -14,12 +16,30 @@ It is a dual-mode tool. It works as a CLI command, and when started from its ico
   512- or 2048-byte blocks. The first `Apple_HFS` partition is used, or pick another
   with `PART n` (see `PARTS`).
 * DiskCopy 4.2 images (84-byte header).
+* Compressed DiskCopy 6 images (NDIF, ADC compression): the `.img` whose resource fork,
+  `._name` (AppleDouble) or `name.rsrc` beside it, holds the chunk table. Read-only.
 * CD images with raw 2352-byte sectors (MODE1/2352 or MODE2/2352 `.bin`), read-only. Give
   the `.bin` or its `.cue` as the image.
+* **A Mac disk in a drive**, read-only: give the drive instead of an image. Either a mounted
+  device, `CD0:` (its exec device, unit and partition start are taken from its mount entry,
+  whatever its filesystem makes of the Mac disk), or an exec device and unit,
+  `scsi.device/2`. The blocks are read straight from the device. This reads a Mac CD in the
+  Amiga's CD drive, or an HFS partition on an Amiga hard disk.
+
+  ```
+  MacBrowse CD0: LIST
+  MacBrowse CD0: GET "SimCity 2000#?" TO Work:Games MODE DOUBLE
+  MacMount HFV0: CD0:
+  ```
 
 It walks the catalog B-tree and the extents-overflow B-tree, so fragmented files and
-fragmented catalogs come out complete. HFS+ volumes, including HFS+ inside an HFS
-wrapper, are not supported.
+fragmented catalogs come out complete.
+
+**HFS+** (Mac OS Extended) volumes are read too, read-only: bare, in an Apple partition map
+or inside an HFS wrapper, so images made on Mac OS X work. Names are converted from Unicode
+to Mac Roman and cut to 31 characters, as HFS has them; files of 4 GB and more are not
+read. `CHECK` and all writing commands are HFS only. MacMount mounts an HFS+ volume (and
+any image that can only be read) read-only by itself.
 
 ## CLI
 
@@ -141,6 +161,7 @@ in and out.
 ```
 MacMount HFV0: MacDisks:Transfer.hfv        read-write
 MacMount HFV1: MacDisks:MacOS80.hfv RO      read-only
+MacMount HFV2: CD0:                         the Mac CD in the CD drive (always read-only)
 MacMount HFV0: UNMOUNT
 MacBrowse MacDisks:Transfer.hfv MOUNT HFV0: [RO] [NODOUBLE]   (the same, from MacBrowse)
 ```

@@ -12,6 +12,7 @@
 #include "hfs.h"
 #include "charset.h"
 #include "mount.h"
+#include "hfsio.h"
 
 /* BSTR in public memory: it must outlive the program that mounts. */
 static BSTR mkbstr(const char *s)
@@ -77,16 +78,22 @@ int hfv_mount(const MountOpts *m)
         return 20;
     }
     UnLock(lk);
-    /* the handler has no current directory: give it the full path */
-    if (!(lk = Lock((STRPTR)m->image, SHARED_LOCK))) {
+    /* the handler has no current directory: give it the full path (a drive, "CD0:" or
+       "scsi.device/2", goes as it is, read-only) */
+    if (io_isdrivename(m->image)) {
+        if (strlen(m->image) >= sizeof abspath) return 20;
+        strcpy(abspath, m->image);
+        ((MountOpts *)m)->ro = 1;
+    } else if (!(lk = Lock((STRPTR)m->image, SHARED_LOCK))) {
         LONG e = IoErr();
         if (e == ERROR_OBJECT_IN_USE) printf("%s: in use (mounted already, or open in ShapeShifter)\n", m->image);
         else PrintFault(e, (STRPTR)m->image);
         return 20;
+    } else {
+        n = NameFromLock(lk, (STRPTR)abspath, sizeof(abspath));
+        UnLock(lk);
+        if (!n) { printf("%s: path too long\n", m->image); return 20; }
     }
-    n = NameFromLock(lk, (STRPTR)abspath, sizeof(abspath));
-    UnLock(lk);
-    if (!n) { printf("%s: path too long\n", m->image); return 20; }
     if (strchr(abspath, '"')) { printf("%s: the path cannot contain quotes\n", abspath); return 20; }
     /* Not every file system enforces the handler's exclusive lock (host-folder
        drives in emulators may not): refuse an image another MacHFS device has. */
@@ -108,6 +115,15 @@ int hfv_mount(const MountOpts *m)
         }
         UnLockDosList(LDF_DEVICES | LDF_READ);
         if (other[0]) { printf("%s: already mounted as %s:\n", abspath, other); return 20; }
+    }
+    /* an image that can only be read (HFS+, a DiskCopy 6 image, a raw CD, a drive): read-only */
+    if (!m->ro && !hfs_open(&v, abspath, HFS_EXCL, m->part)) {
+        int ro = v.plus || io_readonly(v.f);
+        hfs_close(&v);
+        if (ro) {
+            ((MountOpts *)m)->ro = 1;
+            if (!m->quiet) printf("%s: can only be read here: mounted read-only\n", m->image);
+        }
     }
     /* check it now, for a clear message (the handler checks again) */
     if (hfs_open(&v, abspath, m->ro ? HFS_EXCL : 1, m->part)) {

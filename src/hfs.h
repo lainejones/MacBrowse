@@ -1,4 +1,4 @@
-/* hfs.h - minimal HFS (Mac OS Standard) volume access: read and simple write. */
+/* hfs.h - minimal HFS (Mac OS Standard) volume access: read and simple write; HFS+ read (hfsplus.c). */
 #ifndef HFS_H
 #define HFS_H
 
@@ -20,7 +20,7 @@
 #define FORK_DATA 0x00
 #define FORK_RSRC 0xFF
 
-typedef struct { uint16_t start, count; } HExt;
+typedef struct { uint32_t start, count; } HExt;   /* (HFS stores 16 bits: hfs.c packs them) */
 
 typedef struct {
     HExt    *e;
@@ -49,7 +49,11 @@ typedef struct HVol {
     int      rw, dirty;
     uint8_t  mdb[512];
     uint32_t alsize;        /* allocation block size */
-    uint16_t alst, nblocks, vbmst;
+    uint16_t alst, vbmst;
+    uint32_t nblocks;
+    int      plus;          /* HFS+ (read-only): hp holds its B-trees */
+    struct HPlus *hp;
+    uint32_t pfree;         /* HFS+ free blocks */
     uint8_t  name[32];      /* Pascal string, Mac Roman */
     HTree    ext, cat;
     uint8_t *bitmap;        /* loaded when writable */
@@ -66,7 +70,7 @@ typedef struct {
     uint16_t valence;       /* dirs */
     uint8_t  finfo[16], fxinfo[16];   /* FInfo/FXInfo (files) or DInfo/DXInfo (dirs) */
     uint32_t dlen, rlen, dpyl, rpyl;  /* files */
-    HExt     dext[3], rext[3];
+    HExt     dext[8], rext[8];        /* HFS uses the first 3, HFS+ all 8 */
     uint8_t  flags;
     uint8_t  raw[102];
 } HEnt;
@@ -132,6 +136,16 @@ int  hfs_fork_sync(HFork *f, int trim);
 void hfs_fork_close(HFork *f);
 
 int  hfs_check(HVol *v, int verbose);   /* consistency check; returns number of problems */
+
+/* HFS+ (hfsplus.c): called by the hfs_ functions above when v->plus */
+int  hfsp_open(HVol *v, const uint8_t *vh);
+void hfsp_close(HVol *v);
+int  hfsp_lookup(HVol *v, uint32_t parid, const uint8_t *pname, HEnt *e);
+int  hfsp_get_id(HVol *v, uint32_t id, HEnt *e);
+int  hfsp_readdir(HVol *v, uint32_t dirid, hfs_dircb cb, void *ud);
+int  hfsp_walk_all(HVol *v, hfs_dircb cb, void *ud);
+int  hfsp_dir_next(HVol *v, uint32_t dirid, const uint8_t *after, HEnt *e);
+int  hfsp_fork_extents(HVol *v, uint32_t cnid, int fork, const HExt *first, uint32_t len, HExtList *out);
 
 /* Helpers */
 int  hfs_relstring(const uint8_t *a, int alen, const uint8_t *b, int blen);

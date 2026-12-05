@@ -1,2 +1,2 @@
-#define MB_VERSION "1.3"
-#define MB_DATE "01.12.2026"
+#define MB_VERSION "1.4"
+#define MB_DATE "05.12.2026"
