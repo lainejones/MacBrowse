@@ -502,7 +502,10 @@ static void do_mount(void)
     if (io_isdrivename(imgpath)) open_image(imgpath);
     else { list_dir(); set_title(); }
     strip_nl(hfv_msg);
-    snprintf(b, sizeof b, "%.120s - Mount again to unmount", hfv_msg);
+    {   /* the last line: "HFV0: mounted: ... as volume ..." (a read-only note may come first) */
+        char *last = strrchr(hfv_msg, '\n');
+        snprintf(b, sizeof b, "%.120s - Mount again to unmount", last ? last + 1 : hfv_msg);
+    }
     set_status(b);
     set_ghosts();
 }
@@ -884,7 +887,33 @@ static int gui_run(const char *image)
     return 0;
 }
 
+static int gui_main2(const char *image);
+
+/* The window runs on a stack of its own when started with a small one ("MacBrowse <image>"
+ * from a Shell with the default 4 KB): GadTools, ASL and graphics calls need more, and an
+ * overflow writes over other programs' memory. Only statics are used across the swap. */
+#define GUI_STACK 32768
 int gui_main(const char *image)
+{
+    static struct StackSwapStruct sss;
+    static APTR stk;
+    static const char *img;
+    static int rc;
+    struct Task *t = FindTask(NULL);
+    if ((ULONG)t->tc_SPUpper - (ULONG)t->tc_SPLower >= GUI_STACK) return gui_main2(image);
+    if (!(stk = AllocVec(GUI_STACK, MEMF_ANY))) return gui_main2(image);
+    img = image;
+    sss.stk_Lower = stk;
+    sss.stk_Upper = (ULONG)stk + GUI_STACK;
+    sss.stk_Pointer = (APTR)sss.stk_Upper;
+    StackSwap(&sss);
+    rc = gui_main2(img);
+    StackSwap(&sss);
+    FreeVec(stk);
+    return rc;
+}
+
+static int gui_main2(const char *image)
 {
     int rc = 20;
     IntuitionBase = (struct IntuitionBase *)OpenLibrary((STRPTR)"intuition.library", 37);

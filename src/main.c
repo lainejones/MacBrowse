@@ -35,6 +35,7 @@ int broken;
 int gui_mode;
 char gui_errbuf[512];
 int gui_errcount;
+static int errtoout;                 /* ERRTOOUT: error lines to standard output (for a program that runs MacBrowse) */
 
 void errf(const char *fmt, ...)
 {
@@ -49,7 +50,7 @@ void errf(const char *fmt, ...)
                 memmove(gui_errbuf + l, gui_errbuf + l + 11, strlen(gui_errbuf + l + 11) + 1);
         }
         gui_errcount++;
-    } else vfprintf(stderr, fmt, ap);
+    } else vfprintf(errtoout ? stdout : stderr, fmt, ap);
     va_end(ap);
 }
 
@@ -124,7 +125,7 @@ static void usage(void)
          "  SYNCOUT <drawer>         bring what changed on the Mac back to the drawer\n"
          "  MOUNT <device:> [RO] [NODOUBLE]   mount as a volume with MacHFS-Handler\n"
          "  UNMOUNT <device:>        unmount it again (the image argument is ignored)\n"
-         "Options: PART n  RAW (Mac Roman names)  FORCE  QUIET  VERBOSE   -- ends options\n"
+         "Options: PART n  RAW (Mac Roman names)  FORCE  QUIET  VERBOSE  ERRTOOUT   -- ends options\n"
          "Mac paths use ':' (\"Folder:Sub:File\"); the volume name may be given first.\n"
          "Wildcards * ? #? are allowed in the last path component.");
 }
@@ -184,6 +185,7 @@ static int parse_args(int argc, char **argv)
         if (kw(a, "FORCE")) { O.force = 1; continue; }
         if (kw(a, "REPLACE")) { O.replace = 1; continue; }
         if (kw(a, "QUIET")) { O.quiet = 1; continue; }
+        if (kw(a, "ERRTOOUT")) { errtoout = 1; continue; }
         if (kw(a, "VERBOSE")) { O.verbose = 1; continue; }
         if (kw(a, "PLAIN")) { O.plain = 1; continue; }
         if (kw(a, "RO") || kw(a, "READONLY")) { O.ro = 1; continue; }

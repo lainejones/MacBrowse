@@ -75,9 +75,11 @@ CREATE <MB> [NAME name]  write a new, empty image (FORCE: over an old one)
 SYNCIN <drawer> [FREE mb] [NAME name]   make the image match an AmigaDOS drawer
 SYNCOUT <drawer>         bring what changed on the Mac back to the drawer
 MOUNT <device:> [RO] [NODOUBLE]   mount as an AmigaDOS volume (see below)
-Options: PART n  RAW  FORCE  QUIET  VERBOSE   (-- ends the options)
+Options: PART n  RAW  FORCE  QUIET  VERBOSE  ERRTOOUT   (-- ends the options)
 ```
 
+* `ERRTOOUT` sends the error lines to standard output instead of the error stream, so that a
+  program which runs MacBrowse with its output in a file gets the reason a command failed.
 * Mac paths use `:`, as in `"Data:Mission 200"`. The volume name may be given first.
   Wildcards `*`, `?` and `#?` work in any path part.
 * Names are shown in ISO-8859-1. Mac Roman characters that have no Latin-1 equivalent
